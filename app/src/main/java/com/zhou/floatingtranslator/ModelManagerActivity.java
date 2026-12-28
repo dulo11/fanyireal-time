@@ -116,6 +116,9 @@ public class ModelManagerActivity extends Activity {
         asrModelSpinner.setBackgroundColor(Color.rgb(51, 45, 73));
         asrModelSpinner.setSelection(selectedModelIndex());
         root.addView(asrModelSpinner, matchWrap());
+        Button tinySearch = button("🔍 搜索 TinyASR 语言包（中文 / 英文 / 代码）");
+        tinySearch.setOnClickListener(v -> showTinyAsrSearch());
+        root.addView(tinySearch, matchWrap());
         Button importButton = button("＋ 新增自定义 ASR 模型｜从本机导入 ZIP / TAR.BZ2");
         importButton.setOnClickListener(v -> chooseImportTemplate());
         root.addView(importButton, matchWrap());
@@ -212,6 +215,48 @@ public class ModelManagerActivity extends Activity {
         return scroll;
     }
 
+    private void showTinyAsrSearch() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16), dp(8), dp(16), dp(8));
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("例如：普通话、英语、马来语、zh、ko");
+        panel.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        android.widget.ListView list = new android.widget.ListView(this);
+        panel.addView(list, new LinearLayout.LayoutParams(-1, dp(320)));
+        ArrayList<OfflineAsrModelCatalog.Model> matches = new ArrayList<>();
+        ArrayList<String> labels = new ArrayList<>();
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels);
+        list.setAdapter(adapter);
+        Runnable filter = () -> {
+            matches.clear();
+            labels.clear();
+            for (OfflineAsrModelCatalog.Model model : TinyAsrPacks.models()) {
+                if (!TinyAsrPacks.matches(model, input.getText().toString())) continue;
+                matches.add(model);
+                labels.add(model.name + "\n" + (modelStore.isInstalled(model.id) ? "已安装" : "未下载") + " · " + model.approximateSize);
+            }
+            if (matches.isEmpty()) labels.add("没有匹配的语言包");
+            adapter.notifyDataSetChanged();
+        };
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) { filter.run(); }
+            public void afterTextChanged(android.text.Editable s) {}
+        });
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("搜索 TinyASR 语言包")
+            .setView(panel).setNegativeButton("关闭", null).create();
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= matches.size()) return;
+            rebuildModelSelector(matches.get(position).id);
+            dialog.dismiss();
+        });
+        filter.run();
+        dialog.show();
+    }
+
     private void buildModelOptions() {
         modelIds.clear();
         modelLabels.clear();
@@ -219,7 +264,7 @@ public class ModelManagerActivity extends Activity {
         modelLabels.add("Vosk｜按语言包大小，参数量不固定｜速度快、省电");
         for (OfflineAsrModelCatalog.Model model : OfflineAsrModelCatalog.all(this)) {
             modelIds.add(model.id);
-            modelLabels.add(model.optionLabel());
+            modelLabels.add(TinyAsrPacks.isTiny(model.id) ? model.name + "｜" + model.approximateSize : model.optionLabel());
         }
     }
 

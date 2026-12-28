@@ -63,7 +63,7 @@ public final class AsrEngineSettingsActivity extends Activity {
         titles.add("安卓系统内置 SpeechRecognizer｜模型大小由系统决定｜独立模式");
         for (OfflineAsrModelCatalog.Model model : OfflineAsrModelCatalog.all(this)) {
             ids.add(model.id);
-            titles.add(model.name + "｜" + model.parameterText() + "｜" + model.remark);
+            titles.add(TinyAsrPacks.isTiny(model.id) ? model.name + "｜INT4 固定单语" : model.name + "｜" + model.parameterText() + "｜" + model.remark);
         }
         ids.add(TranslationService.ASR_VOSK);
         titles.add("Vosk｜语言模型参数视所选包｜轻量离线");
