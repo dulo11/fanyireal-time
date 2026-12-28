@@ -47,6 +47,15 @@ public class ModelManagerActivity extends Activity {
     private TextView summary;
     private TextView status;
     private Button downloadButton;
+    private Button tinyBatchButton;
+    private Button tinyBatchStopButton;
+    private TextView tinyBatchStatus;
+    private boolean tinyBatchRunning;
+    private boolean tinyBatchStopRequested;
+    private boolean maintenanceInProgress;
+    private List<OfflineAsrModelCatalog.Model> tinyBatchQueue;
+    private final List<String> tinyBatchFailures = new ArrayList<>();
+    private int tinyBatchIndex, tinyBatchInstalled, tinyBatchTotal, tinyBatchConsecutiveFailures;
     private Button deleteButton;
     private Button clearPartialButton;
     private Button officialSourceButton;
@@ -139,6 +148,20 @@ public class ModelManagerActivity extends Activity {
         downloadButton.setOnClickListener(v -> downloadSelected());
         root.addView(downloadButton, matchWrap());
 
+        tinyBatchButton = button("⬇ TinyASR 一键下载全部语言包");
+        tinyBatchButton.setOnClickListener(v -> confirmTinyBatch());
+        root.addView(tinyBatchButton, matchWrap());
+        tinyBatchStopButton = button("当前语言包完成后暂停队列");
+        tinyBatchStopButton.setOnClickListener(v -> {
+            tinyBatchStopRequested = true;
+            tinyBatchStopButton.setEnabled(false);
+            tinyBatchStopButton.setText("正在等待当前语言包完成……");
+        });
+        tinyBatchStopButton.setVisibility(View.GONE);
+        root.addView(tinyBatchStopButton, matchWrap());
+        tinyBatchStatus = text("", 13, Color.rgb(190, 165, 255));
+        root.addView(tinyBatchStatus, matchWrap());
+
         deleteButton = button("删除所选模型");
         deleteButton.setOnClickListener(v -> deleteSelected());
         root.addView(deleteButton, matchWrap());
@@ -222,7 +245,7 @@ public class ModelManagerActivity extends Activity {
     }
 
     private void chooseImportTemplate() {
-        if (downloadInProgress) {
+        if (downloadInProgress || maintenanceInProgress) {
             toast("已有模型正在下载或导入");
             return;
         }
@@ -364,6 +387,8 @@ public class ModelManagerActivity extends Activity {
 
     private void updateSelectedInfo() {
         if (selectedInfo == null) return;
+        if (tinyBatchButton != null) tinyBatchButton.setEnabled(!downloadInProgress && !maintenanceInProgress);
+        if (clearPartialButton != null && (downloadInProgress || maintenanceInProgress)) clearPartialButton.setEnabled(false);
         String id = selectedModelId();
         if (TranslationService.ASR_VOSK.equals(id)) {
             selectedInfo.setText("Vosk：轻量流式 ASR。语言包首次使用自动下载；之后完全离线。适合省电，纯日语快语速/长句不是强项。");
@@ -409,11 +434,11 @@ public class ModelManagerActivity extends Activity {
         if (downloadButton != null) {
             downloadButton.setText(imported ? "本地导入模型｜不可在线自动下载"
                 : (readyBytes > 0L && !installed ? "↻ 重新解压 / 安装" : "⬇ 下载所选模型"));
-            downloadButton.setEnabled(!imported && !installed && !downloadInProgress);
+            downloadButton.setEnabled(!imported && !installed && !downloadInProgress && !maintenanceInProgress);
         }
         if (deleteButton != null) {
             deleteButton.setText(imported ? "删除自定义模型及本机登记" : "删除所选模型");
-            deleteButton.setEnabled((installed || imported) && !downloadInProgress);
+            deleteButton.setEnabled((installed || imported) && !downloadInProgress && !maintenanceInProgress);
         }
     }
 
@@ -428,12 +453,13 @@ public class ModelManagerActivity extends Activity {
             status.setText("自定义模型是本机导入，没有自动下载地址。请先删除后重新导入新文件。");
             return;
         }
-        if (downloadInProgress) {
+        if (downloadInProgress || maintenanceInProgress) {
             status.setText("已有模型正在下载或安装，请等待完成后再操作缓存。");
             return;
         }
 
         downloadInProgress = true;
+        updateSelectedInfo();
         downloadButton.setEnabled(false);
         deleteButton.setEnabled(false);
         if (clearPartialButton != null) clearPartialButton.setEnabled(false);
@@ -466,8 +492,134 @@ public class ModelManagerActivity extends Activity {
         });
     }
 
+    private void confirmTinyBatch() {
+        if (downloadInProgress || maintenanceInProgress || isFinishing() || isDestroyed()) return;
+        List<OfflineAsrModelCatalog.Model> packs = TinyAsrPacks.models();
+        List<OfflineAsrModelCatalog.Model> missing = new ArrayList<>();
+        long networkBytes = 0L;
+        for (OfflineAsrModelCatalog.Model model : packs) {
+            if (modelStore.isInstalled(model.id)) continue;
+            missing.add(model);
+            long cached = Math.max(modelStore.cachedArchiveBytes(model.id), modelStore.partialArchiveBytes(model.id));
+            networkBytes += Math.max(0L, TinyAsrPacks.estimatedCompressedBytes(model.id) - cached);
+        }
+        if (missing.isEmpty()) {
+            tinyBatchStatus.setText("✅ 全部 " + packs.size() + " 个 TinyASR 语言包已经安装");
+            return;
+        }
+        long free = modelStore.availableBytes();
+        long recommended = missing.size() * 64L * 1024 * 1024 + 192L * 1024 * 1024;
+        String message = "已安装 " + (packs.size() - missing.size()) + "/" + packs.size()
+            + " 个；还需安装 " + missing.size() + " 个。\n预计剩余模型流量约 "
+            + OfflineModelStore.human(networkBytes) + "（以实际下载为准）。\n可用空间："
+            + OfflineModelStore.human(free) + "。建议可用空间至少 " + OfflineModelStore.human(recommended)
+            + "，因为下载包需要解压。\n建议使用 Wi-Fi，保持模型中心打开。已安装的包自动跳过，点暂停会在当前包结束后停止队列。"
+            + ((free >= 0 && free < recommended) ? "\n⚠ 当前空间低于建议值，空间不足时队列将停止。" : "");
+        new AlertDialog.Builder(this).setTitle("下载全部 TinyASR 语言包")
+            .setMessage(message).setNegativeButton("取消", null)
+            .setPositiveButton("开始下载", (dialog, which) -> startTinyBatch()).show();
+    }
+
+    private void startTinyBatch() {
+        if (downloadInProgress || maintenanceInProgress || isFinishing() || isDestroyed()) return;
+        List<OfflineAsrModelCatalog.Model> all = TinyAsrPacks.models();
+        tinyBatchQueue = new ArrayList<>();
+        for (OfflineAsrModelCatalog.Model model : all) {
+            if (!modelStore.isInstalled(model.id)) tinyBatchQueue.add(model);
+        }
+        tinyBatchTotal = all.size();
+        tinyBatchInstalled = tinyBatchTotal - tinyBatchQueue.size();
+        tinyBatchIndex = 0;
+        tinyBatchConsecutiveFailures = 0;
+        tinyBatchFailures.clear();
+        tinyBatchStopRequested = false;
+        tinyBatchRunning = true;
+        downloadInProgress = true;
+        updateSelectedInfo();
+        tinyBatchStopButton.setText("当前语言包完成后暂停队列");
+        tinyBatchStopButton.setEnabled(true);
+        tinyBatchStopButton.setVisibility(View.VISIBLE);
+        tinyBatchStatus.setText("正在检查 TinyASR 原生引擎……");
+        worker.execute(() -> {
+            String error = null;
+            try { TinyAsrSpeechEngine.checkEngineAvailable(); }
+            catch (Throwable e) { error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
+            final String result = error;
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing() || !tinyBatchRunning) return;
+                if (result != null) finishTinyBatch("原生引擎不可用，未开始下载：" + result);
+                else downloadNextTinyPack();
+            });
+        });
+    }
+
+    private void downloadNextTinyPack() {
+        if (!tinyBatchRunning || isFinishing() || isDestroyed()) return;
+        if (tinyBatchStopRequested) { finishTinyBatch("已暂停；再次点击一键下载全部即可继续。"); return; }
+        if (tinyBatchIndex >= tinyBatchQueue.size()) {
+            finishTinyBatch(tinyBatchFailures.isEmpty() ? "全部语言包已完成。" : "队列结束，失败的模型可再次点击一键下载全部重试。");
+            return;
+        }
+        if (tinyBatchConsecutiveFailures >= 3) {
+            finishTinyBatch("连续 3 个模型下载失败，已停止以避免反复请求。请检查网络后重试。");
+            return;
+        }
+        long free = modelStore.availableBytes();
+        if (free >= 0L && free < 192L * 1024 * 1024) {
+            finishTinyBatch("可用空间不足 192 MiB，已停止队列；清理空间后重试。");
+            return;
+        }
+        final OfflineAsrModelCatalog.Model model = tinyBatchQueue.get(tinyBatchIndex++);
+        if (modelStore.isInstalled(model.id)) {
+            tinyBatchInstalled++;
+            downloadNextTinyPack();
+            return;
+        }
+        final String prefix = "TinyASR 已安装 " + tinyBatchInstalled + "/" + tinyBatchTotal
+            + " · 队列 " + tinyBatchIndex + "/" + tinyBatchQueue.size() + "\n" + model.name + "：";
+        tinyBatchStatus.setText(prefix + "准备下载");
+        modelStore.download(model, new OfflineModelStore.Callback() {
+            @Override public void onStatus(String message) {
+                if (tinyBatchRunning) tinyBatchStatus.setText(prefix + message);
+            }
+            @Override public void onProgress(int percent, long downloaded, long total) {
+                if (!tinyBatchRunning) return;
+                tinyBatchStatus.setText(prefix + (percent >= 0 ? percent + "% · " : "")
+                    + OfflineModelStore.human(downloaded) + (total > 0 ? " / " + OfflineModelStore.human(total) : ""));
+            }
+            @Override public void onSuccess(File dir) {
+                if (!tinyBatchRunning) return;
+                tinyBatchInstalled++;
+                tinyBatchConsecutiveFailures = 0;
+                updateSelectedInfo();
+                downloadNextTinyPack();
+            }
+            @Override public void onError(String message) {
+                if (!tinyBatchRunning) return;
+                tinyBatchFailures.add(model.name + "：" + message);
+                tinyBatchConsecutiveFailures++;
+                downloadNextTinyPack();
+            }
+        });
+    }
+
+    private void finishTinyBatch(String message) {
+        tinyBatchRunning = false;
+        downloadInProgress = false;
+        tinyBatchStopButton.setVisibility(View.GONE);
+        StringBuilder report = new StringBuilder("已安装 ").append(tinyBatchInstalled).append("/")
+            .append(tinyBatchTotal).append(" 个语言包。\n").append(message);
+        if (!tinyBatchFailures.isEmpty()) {
+            report.append("\n失败 ").append(tinyBatchFailures.size()).append(" 个：");
+            for (String failure : tinyBatchFailures) report.append("\n• ").append(failure);
+        }
+        tinyBatchStatus.setText(report.toString());
+        updateSelectedInfo();
+        refresh(false);
+    }
+
     private void clearDownloadCaches() {
-        if (downloadInProgress) {
+        if (downloadInProgress || maintenanceInProgress) {
             status.setText("模型正在下载或安装，不能同时清理缓存。");
             return;
         }
@@ -476,12 +628,15 @@ public class ModelManagerActivity extends Activity {
             status.setText("没有下载/安装缓存");
             return;
         }
+        maintenanceInProgress = true;
+        updateSelectedInfo();
         if (clearPartialButton != null) clearPartialButton.setEnabled(false);
         status.setText("正在清理下载/安装缓存 " + OfflineModelStore.human(before) + "……");
         worker.execute(() -> {
             boolean ok = modelStore.clearDownloadCaches();
             long remaining = modelStore.allDownloadCacheBytes();
             runOnUiThread(() -> {
+                maintenanceInProgress = false;
                 status.setText(ok && remaining == 0L
                     ? "✅ 已清理下载/安装缓存 " + OfflineModelStore.human(before)
                     : "清理完成，但仍剩余 " + OfflineModelStore.human(remaining));
@@ -494,12 +649,15 @@ public class ModelManagerActivity extends Activity {
     private void deleteSelected() {
         String id = selectedModelId();
         OfflineAsrModelCatalog.Model model = OfflineAsrModelCatalog.find(this, id);
-        if (model == null || downloadInProgress) return;
+        if (model == null || downloadInProgress || maintenanceInProgress) return;
+        maintenanceInProgress = true;
+        updateSelectedInfo();
         status.setText("正在删除 " + model.name + "……");
         worker.execute(() -> {
             boolean ok = modelStore.delete(id);
             if (ok && ImportedAsrModels.isImported(id)) ImportedAsrModels.remove(this, id);
             runOnUiThread(() -> {
+                maintenanceInProgress = false;
                 if (ok && ImportedAsrModels.isImported(id)) {
                     rebuildModelSelector(TranslationService.ASR_VOSK);
                 }
@@ -554,7 +712,7 @@ public class ModelManagerActivity extends Activity {
                         "ML Kit 翻译：" + models.size() + " 个语言模型";
                     summary.setText(text);
                     if (clearPartialButton != null) {
-                        clearPartialButton.setEnabled(!downloadInProgress && (readyBytes + partialBytes) > 0L);
+                        clearPartialButton.setEnabled(!downloadInProgress && !maintenanceInProgress && (readyBytes + partialBytes) > 0L);
                     }
                     if (overwriteStatus && !downloadInProgress) status.setText("模型状态已刷新");
                     updateSelectedInfo();
@@ -565,7 +723,7 @@ public class ModelManagerActivity extends Activity {
                         + "未完成下载/解压缓存：" + OfflineModelStore.human(partialBytes) + "\n"
                         + "手机当前可用空间：" + OfflineModelStore.human(freeBytes));
                     if (clearPartialButton != null) {
-                        clearPartialButton.setEnabled(!downloadInProgress && (readyBytes + partialBytes) > 0L);
+                        clearPartialButton.setEnabled(!downloadInProgress && !maintenanceInProgress && (readyBytes + partialBytes) > 0L);
                     }
                     if (overwriteStatus && !downloadInProgress) {
                         status.setText("ML Kit 模型列表读取失败：" + safe(e));

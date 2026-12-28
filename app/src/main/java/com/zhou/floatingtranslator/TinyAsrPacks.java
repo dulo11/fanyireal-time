@@ -56,6 +56,12 @@ final class TinyAsrPacks {
         }
         return out;
     }
+    static long estimatedCompressedBytes(String id) {
+        for (String[] p : PACKS) {
+            if ((PREFIX + p[0]).equals(id)) return (long) Math.ceil(Double.parseDouble(p[3]) * 1024 * 1024);
+        }
+        return 0L;
+    }
     static String language(String id, String source) {
         if (source == null) return null;
         String tag = source.replace('_','-');

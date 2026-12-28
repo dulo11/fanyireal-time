@@ -33,6 +33,7 @@ final class TinyAsrSpeechEngine implements AutoCloseable {
         if (a.tinyasr_version() != 10) throw new IllegalStateException("TinyASR 引擎 API 版本不匹配");
         return a;
     }
+    static void checkEngineAvailable() { api(); }
     private static String error(byte[] e) { return Native.toString(e, "UTF-8"); }
     private static Pointer load(Api a, File dir) {
         byte[] e = new byte[1024];
