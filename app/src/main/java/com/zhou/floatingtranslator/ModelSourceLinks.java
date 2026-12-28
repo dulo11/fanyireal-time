@@ -14,6 +14,7 @@ public final class ModelSourceLinks {
     private ModelSourceLinks() {}
 
     public static String officialModelUrl(String id) {
+        if (TinyAsrPacks.isTiny(id)) return "https://github.com/dkaraush/tinyasr";
         switch (id == null ? "" : id) {
             case OfflineAsrModelCatalog.SENSEVOICE:
                 return "https://github.com/QwenAudio/SenseVoice";

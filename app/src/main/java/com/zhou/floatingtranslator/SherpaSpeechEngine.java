@@ -88,6 +88,7 @@ public final class SherpaSpeechEngine implements AutoCloseable {
     private final float hotwordScore;
 
     private volatile OfflineRecognizer recognizer;
+    private TinyAsrSpeechEngine tinyAsr;
     private volatile OnlineRecognizer streamingRecognizer;
     private volatile OnlineStream streamingStream;
     private final AtomicInteger pendingStreamingFrames = new AtomicInteger();
@@ -123,10 +124,16 @@ public final class SherpaSpeechEngine implements AutoCloseable {
     }
 
     public boolean isReady() {
-        return ready && (recognizer != null || streamingRecognizer != null) && !closed;
+        return tinyAsr != null ? tinyAsr.isReady() && !closed : ready && (recognizer != null || streamingRecognizer != null) && !closed;
     }
 
     public void prepare() {
+        if (TinyAsrPacks.isTiny(modelId)) {
+            if (!LANG_SINGLE.equals(languageMode)) { callback.onError("TinyASR 当前只支持固定单语，请选择固定输入语言"); return; }
+            tinyAsr = new TinyAsrSpeechEngine(context, modelId, sourceLanguage, conversationProfile, callback);
+            tinyAsr.prepare();
+            return;
+        }
         OfflineAsrModelCatalog.Model meta = OfflineAsrModelCatalog.find(context, modelId);
         if (meta == null) {
             callback.onError("未知 sherpa-onnx 模型：" + modelId);
@@ -199,6 +206,7 @@ public final class SherpaSpeechEngine implements AutoCloseable {
     /** Accept 16 kHz, mono, PCM16 little-endian audio plus its observed peak. */
     public synchronized void acceptPcm(byte[] pcm, int length, int peak) {
         if (!isReady() || pcm == null || length <= 0) return;
+        if (tinyAsr != null) { tinyAsr.acceptPcm(pcm, length); return; }
         if (streamingRecognizer != null) {
             int safeLength = Math.min(length, pcm.length) & ~1;
             if (safeLength <= 0) return;
@@ -308,6 +316,7 @@ public final class SherpaSpeechEngine implements AutoCloseable {
 
     public synchronized void flush() {
         if (closed) return;
+        if (tinyAsr != null) { tinyAsr.flush(); return; }
         if (streamingRecognizer != null) {
             worker.execute(() -> {
                 OnlineRecognizer active = streamingRecognizer;
@@ -1021,6 +1030,7 @@ public final class SherpaSpeechEngine implements AutoCloseable {
     @Override public synchronized void close() {
         if (closed) return;
         closed = true;
+        if (tinyAsr != null) { tinyAsr.close(); tinyAsr = null; }
         ready = false;
         speech.reset();
         lastRawText = "";

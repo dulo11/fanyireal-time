@@ -74,11 +74,13 @@ final class ConversationLanguagePolicy {
     }
 
     static boolean supportsAutomatic(String engine, String mine, String partner) {
+        if (TinyAsrPacks.isTiny(engine)) return false;
         if ("vosk".equals(engine) || "reazon_ja".equals(engine) || "parakeet_ja".equals(engine)) return false;
         if ("sensevoice".equals(engine)) return senseVoice(mine) && senseVoice(partner);
         return true;
     }
     static boolean supportsFixed(String engine, String language) {
+        if (TinyAsrPacks.isTiny(engine)) return TinyAsrPacks.language(engine, language) != null;
         if ("qwen3_asr_06b".equals(engine) || "omnilingual_300m".equals(engine)) return false;
         if ("sensevoice".equals(engine)) return senseVoice(language);
         if ("reazon_ja".equals(engine) || "parakeet_ja".equals(engine)) return "ja".equals(normalize(language));

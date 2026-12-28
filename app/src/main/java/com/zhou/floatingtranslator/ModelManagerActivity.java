@@ -226,7 +226,9 @@ public class ModelManagerActivity extends Activity {
             toast("已有模型正在下载或导入");
             return;
         }
-        List<OfflineAsrModelCatalog.Model> templates = OfflineAsrModelCatalog.all();
+        List<OfflineAsrModelCatalog.Model> templates = new ArrayList<>();
+        for (OfflineAsrModelCatalog.Model m : OfflineAsrModelCatalog.all())
+            if (!TinyAsrPacks.isTiny(m.id)) templates.add(m);
         String[] names = new String[templates.size()];
         for (int i = 0; i < templates.size(); i++) {
             OfflineAsrModelCatalog.Model template = templates.get(i);

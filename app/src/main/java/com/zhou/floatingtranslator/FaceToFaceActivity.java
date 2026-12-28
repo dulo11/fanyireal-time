@@ -159,6 +159,9 @@ public final class FaceToFaceActivity extends Activity {
             OfflineAsrModelCatalog.Model model = OfflineAsrModelCatalog.find(id);
             if (model != null) { asrIds.add(id); asrNames.add(model.name); }
         }
+        for (OfflineAsrModelCatalog.Model m : OfflineAsrModelCatalog.all()) {
+            if (TinyAsrPacks.isTiny(m.id)) { asrIds.add(m.id); asrNames.add(m.name + "（固定单语）"); }
+        }
         asrSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, asrNames));
         asrSpinner.setSelection(Math.max(0, asrIds.indexOf(prefs.getString("face_asr", "auto"))));
         settings.addView(asrSpinner, params());
@@ -671,7 +674,8 @@ public final class FaceToFaceActivity extends Activity {
         try {
             if ("system".equals(selected)) return selected;
             if ("vosk".equals(selected)) return OfflineSpeechEngine.isLanguageInstalled(this, language) ? selected : null;
-            if (!"auto".equals(selected)) return store.isInstalled(selected) ? selected : null;
+            if (!"auto".equals(selected)) return store.isInstalled(selected)
+                && (!TinyAsrPacks.isTiny(selected) || TinyAsrPacks.language(selected, language) != null) ? selected : null;
             String[] candidates = {TranslationService.ASR_WHISPER_SMALL, TranslationService.ASR_QWEN3,
                 TranslationService.ASR_WHISPER_MEDIUM, TranslationService.ASR_OMNILINGUAL,
                 TranslationService.ASR_SENSEVOICE};

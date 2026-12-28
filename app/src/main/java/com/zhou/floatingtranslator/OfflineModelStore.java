@@ -63,7 +63,8 @@ public final class OfflineModelStore implements AutoCloseable {
 
     public boolean isInstalled(String modelId) {
         File dir = modelDir(modelId);
-        return dir.isDirectory() && new File(dir, ".ready").isFile();
+        return dir.isDirectory() && new File(dir, ".ready").isFile()
+            && (!TinyAsrPacks.isTiny(modelId) || (new File(dir, "model.tzf").isFile() && new File(dir, "silero_vad.onnx").isFile()));
     }
 
     public long installedBytes(String modelId) {
@@ -208,9 +209,30 @@ public final class OfflineModelStore implements AutoCloseable {
                 postStatus(callback, "正在解压 " + model.name + "……完整下载包会保留到安装成功"
                     + (free > 0 ? "；当前可用空间 " + human(free) : ""));
 
-                extractTarBz2(ready, staging);
-                File payload = choosePayloadRoot(staging, model.archiveRootHint);
-                if (!containsOnnx(payload)) throw new IllegalStateException("模型包里没有找到 ONNX 文件");
+                if (TinyAsrPacks.isTiny(model.id)) {
+                    File output = new File(staging, "model.tzf");
+                    try (InputStream in = new java.util.zip.GZIPInputStream(new FileInputStream(ready));
+                         OutputStream out = new BufferedOutputStream(new FileOutputStream(output))) {
+                        byte[] bytes = new byte[128 * 1024]; int count; long total = 0;
+                        while (!closed && (count = in.read(bytes)) != -1) {
+                            total += count;
+                            if (total > 128L * 1024 * 1024) throw new IllegalStateException("TinyASR 解压文件异常大");
+                            out.write(bytes, 0, count);
+                        }
+                    } catch (java.util.zip.ZipException e) {
+                        ready.delete();
+                        throw e;
+                    }
+                    if (closed) throw new IllegalStateException("安装已取消");
+                    File vad = VadModelStore.ensure(context, message -> postStatus(callback, message));
+                    if (vad == null) throw new IllegalStateException("Silero VAD 下载失败，请重试");
+                    java.nio.file.Files.copy(vad.toPath(), new File(staging, "silero_vad.onnx").toPath());
+                    TinyAsrSpeechEngine.validate(staging);
+                } else {
+                    extractTarBz2(ready, staging);
+                    File payload = choosePayloadRoot(staging, model.archiveRootHint);
+                    if (!containsOnnx(payload)) throw new IllegalStateException("模型包里没有找到 ONNX 文件");
+                }
                 if (closed) throw new IllegalStateException("安装已取消");
 
                 // Publish .ready only after the complete extracted directory has been moved.

@@ -47,7 +47,7 @@ final class FaceOfflineSession implements AutoCloseable {
             });
         } else {
             sherpa = new SherpaSpeechEngine(context, resolvedEngine,
-                auto ? SherpaSpeechEngine.LANG_AUTO : SherpaSpeechEngine.LANG_SINGLE,
+                auto && !TinyAsrPacks.isTiny(resolvedEngine) ? SherpaSpeechEngine.LANG_AUTO : SherpaSpeechEngine.LANG_SINGLE,
                 language, new SherpaSpeechEngine.Callback() {
                     public void onStatus(String text) { if (!closed) callback.status(text); }
                     public void onReady(String name) { startCapture(name); }

@@ -12,8 +12,8 @@ android {
         applicationId = "com.zhou.floatingtranslator"
         minSdk = 33
         targetSdk = 35
-        versionCode = 55
-        versionName = "0.7.6-dev2"
+        versionCode = 56
+        versionName = "0.7.6-dev3-tinyasr"
     }
 
     buildFeatures { buildConfig = true }

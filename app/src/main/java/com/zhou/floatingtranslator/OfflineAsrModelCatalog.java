@@ -75,6 +75,7 @@ public final class OfflineAsrModelCatalog {
         }
 
         public String precisionText() {
+            if (TinyAsrPacks.isTiny(id)) return "固定 INT4";
             if (supportsFp32 && supportsInt8) return "FP32 + INT8 可切换";
             if (supportsFp32) return "仅 FP32";
             return "当前官方包仅 INT8";
@@ -94,7 +95,9 @@ public final class OfflineAsrModelCatalog {
         }
     }
 
-    private static final List<Model> MODELS = Collections.unmodifiableList(Arrays.asList(
+    private static final List<Model> MODELS = buildModels();
+    private static List<Model> buildModels() {
+        List<Model> list = new ArrayList<>(Arrays.asList(
         new Model(
             SENSEVOICE,
             "SenseVoice",
@@ -235,9 +238,13 @@ public final class OfflineAsrModelCatalog {
             "sherpa-onnx-streaming-zipformer-en-20M-2023-02-17", "压缩约 128 MB", "online_zipformer", true, true
         )
     ));
+        list.addAll(TinyAsrPacks.models());
+        return Collections.unmodifiableList(list);
+    }
 
     /** Parameter counts are architectural values, independent of FP32/INT8 file size. */
     public static String parameterText(String id) {
+        if (TinyAsrPacks.isTiny(id)) return "INT4 轻量模型";
         if (id == null) return "参数量未知";
         switch (id) {
             case SENSEVOICE: return "2.34亿参数";
@@ -268,6 +275,7 @@ public final class OfflineAsrModelCatalog {
      */
     /** Device-time language selection must not silently switch model or ASR. */
     public static boolean supportsLanguage(String modelId, String languageTag) {
+        if (TinyAsrPacks.isTiny(modelId)) return TinyAsrPacks.language(modelId, languageTag) != null;
         String lang = AsrTranscriptGuard.normalizeTag(languageTag);
         if (modelId == null || lang.isEmpty()) return true;
         switch (modelId) {
@@ -295,6 +303,7 @@ public final class OfflineAsrModelCatalog {
 
     /** Fixed language-specific ASR packs should not masquerade as mixed-language recognizers. */
     public static boolean supportsMixedLanguages(String modelId, java.util.List<String> languages) {
+        if (TinyAsrPacks.isTiny(modelId)) return false;
         if (languages == null || languages.size() < 2) return false;
         for (String language : languages) {
             if (!supportsLanguage(modelId, language)) return false;

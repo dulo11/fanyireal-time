@@ -61,6 +61,9 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/floating-translator.jks"
           test -s "$RUNNER_TEMP/floating-translator.jks" || exit 1
 
+      - name: Build TinyASR native engine
+        run: bash scripts/build-tinyasr.sh
+
       - name: Build universal signed APK
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/floating-translator.jks
